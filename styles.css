@@ -47,6 +47,10 @@ td:nth-child(2){min-width:12rem}
 .chip{display:inline-block;inline-size:.95rem;block-size:.95rem;border:1px solid #778794;border-radius:.28rem;flex:none}
 .link-button{border:0;background:none;color:#145a65;text-decoration:underline;font-size:.85rem;min-height:1.5rem;padding:0;display:block}
 .link-button:hover:not(:disabled){background:none}
+.row-editor{display:grid;gap:.45rem;min-width:13rem;margin-top:.5rem}
+.row-editor .actions{margin-top:0;gap:.4rem}
+.row-editor p{margin:0}
+#row-status:empty,.row-editor p:empty{display:none}
 .rule{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 5rem auto;align-items:end;gap:.5rem;margin:.55rem 0}
 .rule input[type=color]{padding:.25rem}
 summary{font-weight:690;font-size:1.15rem;cursor:pointer}

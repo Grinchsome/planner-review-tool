@@ -1,9 +1,18 @@
 import { addDay, clean, norm, parseWorkbook } from './workbook.mjs';
-import { postcode, reconcile, review, routeKey, sanitise } from './model.mjs';
+import { postcode, reconcile, returnRouteKey, review, routeKey, sanitise } from './model.mjs';
 import { callbackUrl, connect, ownerFor } from './calendar.mjs';
+import { lookupReturnMiles } from './mileage.mjs';
 
 const $ = id => document.getElementById(id);
 const storageKey = 'planner-review-browser/v1:' + location.pathname.replace(/index\.html$/, '');
+// Store picker exclusions as fingerprints to keep staff names out of the public source.
+const excludedPeople = new Set([
+  '8421f10305d2369ccf8f14822e02b0827f25a205189032759fef249a77c2b0b2',
+  'ea0741769659ec89913eb6dbfe64b6fab45dfa140eeb7d6c5adc39291484bd02',
+  'b586d651e8c7b74f71da1afbe692000febe4a0dd79dee52d7a2dc5ab9335edb7',
+  '1c24676a99aed1fef2b9120c48cbe653b2de9f4ffeacca743eb9051fd5ae1818',
+]);
+const nameEncoder = new TextEncoder();
 let settings = sanitise();
 let book, view, session, pending, busy = false, loading = false, workbookError;
 try { settings = sanitise(JSON.parse(localStorage.getItem(storageKey) || '{}')); }
@@ -44,6 +53,123 @@ function controls() {
   $('apply').disabled = blocked || !pending || Boolean(pending.plan.remove.length && !$('remove').checked);
   $('remove').disabled = blocked;
   $('settings-form').querySelectorAll('input,textarea,button').forEach(el => { el.disabled = blocked; });
+  $('schedule').querySelectorAll('input,button').forEach(el => { el.disabled = blocked; });
+}
+
+function splitLine(id, row) {
+  const divider = row.lastIndexOf('|');
+  return (id === 'venues' && divider >= 0 ? [row.slice(0, divider), row.slice(divider + 1)] : row.split('|')).map(clean);
+}
+
+function rememberLine(id, key, line, readKey) {
+  const target = $(id);
+  const rows = target.value.split(/\r?\n/).filter(row => row.trim());
+  target.value = [...rows.filter(row => readKey(splitLine(id, row)) !== key), line].join('\n');
+}
+
+async function saveJourney(item, destination, origin, rememberVenue = false) {
+  const parts = [];
+  const savedOrigin = settings.origin;
+  if (rememberVenue) {
+    const venue = item.venueKey;
+    save({ ...settings, venues: { ...settings.venues, [venue]: destination }, origin: origin || savedOrigin });
+    rememberLine('venues', venue, venue + ' | ' + destination, ([name]) => norm(name));
+    parts.push('Venue postcode saved.');
+  } else if (origin && origin !== savedOrigin) {
+    save({ ...settings, origin });
+    parts.push('Starting postcode saved.');
+  }
+  if (origin && origin !== savedOrigin) $('base-postcode').value = origin;
+  if (!origin) {
+    refresh();
+    status('row-status', parts.join(' ') + ' Add your starting postcode to calculate mileage.');
+    $('row-status').focus({ preventScroll: true });
+    return;
+  }
+  const key = returnRouteKey(origin, destination);
+  const outbound = settings.routes[routeKey(origin, destination)], inbound = settings.routes[routeKey(destination, origin)];
+  let distance = origin === destination ? 0 : settings.returnRoutes[key];
+  if (distance === undefined && outbound !== undefined && inbound !== undefined) distance = Math.round((outbound + inbound) * 10) / 10;
+  if (distance !== undefined) {
+    refresh();
+    status('row-status', [...parts, distance.toFixed(1) + ' return miles per day.'].join(' '));
+    $('row-status').focus({ preventScroll: true });
+    return;
+  }
+  busy = true;
+  refresh();
+  status('row-status', [...parts, 'Calculating driving mileage…'].join(' '));
+  try {
+    distance = await lookupReturnMiles(origin, destination);
+    save({ ...settings, returnRoutes: { ...settings.returnRoutes, [key]: distance } });
+    rememberLine('return-routes', key, origin + ' | ' + destination + ' | ' + distance,
+      ([a, b]) => returnRouteKey(postcode(a), postcode(b)));
+    status('row-status', [...parts, distance.toFixed(1) + ' return miles per day. Mileage saved.'].join(' '));
+  } catch (error) {
+    status('row-status', [...parts, error.message].join(' '), true);
+  } finally {
+    busy = false;
+    refresh();
+    $('row-status').focus({ preventScroll: true });
+  }
+}
+
+function journeyButton(cell, item, destination) {
+  const button = node('button', destination ? (settings.origin ? 'Calculate driving mileage' : 'Set starting postcode') :
+    (item.code ? 'Edit saved postcode' : 'Remember postcode'), 'link-button');
+  button.type = 'button';
+  button.addEventListener('click', () => {
+    if (busy || loading) return;
+    if (destination && settings.origin) {
+      void saveJourney(item, destination, settings.origin);
+      return;
+    }
+    const editor = node('form', undefined, 'row-editor');
+    const postcodeField = (label, required) => {
+      const wrapper = node('label', label), input = node('input');
+      input.required = required;
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      input.maxLength = 12;
+      wrapper.append(input);
+      editor.append(wrapper);
+      return input;
+    };
+    const venueField = destination ? null : postcodeField('Venue postcode', true);
+    if (venueField) venueField.value = item.code;
+    const originField = settings.origin ? null : postcodeField(venueField ? 'Starting postcode (optional)' : 'Starting postcode', !venueField);
+    const message = node('p', '', 'error');
+    message.setAttribute('role', 'status');
+    const actions = node('div', undefined, 'actions');
+    const submit = node('button', destination ? 'Save and calculate' : 'Save postcode', 'primary');
+    submit.type = 'submit';
+    const cancel = node('button', 'Cancel', 'quiet');
+    cancel.type = 'button';
+    actions.append(submit, cancel);
+    editor.append(actions, message);
+    button.hidden = true;
+    cell.append(editor);
+    (venueField || originField).focus();
+    cancel.addEventListener('click', () => {
+      editor.remove();
+      button.hidden = false;
+      button.focus();
+    });
+    editor.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (busy || loading) return;
+      const code = destination || postcode(venueField.value);
+      const origin = originField ? postcode(originField.value) : settings.origin;
+      if (!code || (originField && (destination || clean(originField.value)) && !origin)) {
+        message.textContent = 'Enter a valid UK ' + (code ? 'starting' : 'venue') + ' postcode.';
+        (code ? originField : venueField).focus();
+        return;
+      }
+      try { await saveJourney(item, code, origin, Boolean(venueField)); }
+      catch (error) { message.textContent = error.message; }
+    });
+  });
+  cell.append(button);
 }
 
 function refresh() {
@@ -51,6 +177,7 @@ function refresh() {
   view = undefined;
   $('count').textContent = '';
   $('schedule-wrap').hidden = true;
+  $('route-credit').hidden = true;
   $('schedule').replaceChildren();
   const person = $('person').value, from = $('from').value, through = $('through').value;
   if (!book || !person || !from || !through || from > through) {
@@ -84,26 +211,27 @@ function refresh() {
     const td = node('td');
     td.append(title);
     const location = node('td', item.code || (item.missing ? 'Postcode needed' : '—'));
-    if (item.missing) {
-      const button = node('button', 'Remember postcode', 'link-button');
-      button.type = 'button';
-      button.disabled = busy;
-      button.addEventListener('click', () => {
-        if (busy) return;
-        $('settings').open = true;
-        const input = $('venues'), line = input.value.trimEnd();
-        input.value = (line ? line + '\n' : '') + item.venue.replaceAll('|', ' ') + ' | ';
-        input.focus();
-        input.setSelectionRange(input.value.length, input.value.length);
-      });
-      location.append(button);
-    }
+    if (item.venueKey) journeyButton(location, item, '');
     const mileage = item.travel ? item.travel.miles.toFixed(1) + (item.travel.kind === 'Road' ? '' : ' straight-line') : '—';
-    tr.append(node('td', dateLabel(item.date, item.end)), td, node('td', item.colleagues.join(', ') || '—'), location, node('td', mileage));
+    const mileageCell = node('td', mileage);
+    const destination = postcode(item.code);
+    if (destination && item.travel?.kind !== 'Road') journeyButton(mileageCell, item, destination);
+    tr.append(node('td', dateLabel(item.date, item.end)), td, node('td', item.colleagues.join(', ') || '—'), location, mileageCell);
     $('schedule').append(tr);
   }
   $('schedule-wrap').hidden = !view.output.length;
+  $('route-credit').hidden = !view.output.some(item => item.missing || postcode(item.code));
   controls();
+}
+
+export async function peopleForPicker(people) {
+  const choices = await Promise.all([...people].map(async entry => {
+    const key = norm(entry[0]).replace(/\s*[-–—‐‑]\s*/g, '-');
+    const bytes = await crypto.subtle.digest('SHA-256', nameEncoder.encode('planner-person-picker/v1:' + key));
+    const digest = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+    return excludedPeople.has(digest) ? null : entry;
+  }));
+  return choices.filter(Boolean).sort((a, b) => a[1].localeCompare(b[1], 'en-GB'));
 }
 
 let loadId = 0;
@@ -111,6 +239,7 @@ $('workbook').addEventListener('change', async event => {
   const id = ++loadId, file = event.target.files[0];
   book = undefined;
   workbookError = undefined;
+  status('row-status');
   $('person').replaceChildren(node('option', 'Choose a workbook first'));
   loading = Boolean(file);
   refresh();
@@ -119,13 +248,13 @@ $('workbook').addEventListener('change', async event => {
   try {
     if (file.size > 30_000_000) throw Error('Choose a planner under 30 MB.');
     const parsed = await parseWorkbook(await file.arrayBuffer());
+    const people = await peopleForPicker(parsed.people);
     if (id !== loadId) return;
     book = parsed;
-    const people = [...book.people].sort((a, b) => a[1].localeCompare(b[1], 'en-GB'));
     $('person').replaceChildren(...people.map(([key, name]) => new Option(name, key)));
-    if (book.people.has(norm(settings.person))) $('person').value = norm(settings.person);
+    if (people.some(([key]) => key === norm(settings.person))) $('person').value = norm(settings.person);
     else {
-      const prompt = new Option('Choose a person', '');
+      const prompt = new Option(people.length ? 'Choose a person' : 'No selectable people in this workbook', '');
       prompt.disabled = true;
       $('person').prepend(prompt);
       $('person').value = '';
@@ -154,6 +283,7 @@ $('workbook').addEventListener('change', async event => {
   }
 });
 for (const id of ['person', 'from', 'through']) $(id).addEventListener('change', () => {
+  status('row-status');
   if (id === 'person') {
     try { save({ ...settings, person: book.people.get($('person').value) }); }
     catch { status('settings-status', 'This browser could not save the selected person.', true); }
@@ -187,6 +317,7 @@ function settingsForm() {
   const format = (entries, toLine) => Object.entries(entries).sort(([a], [b]) => a.localeCompare(b)).map(toLine).join('\n');
   $('venues').value = format(settings.venues, ([name, code]) => name + ' | ' + code);
   $('routes').value = format(settings.routes, ([key, value]) => key.replace(' → ', ' | ') + ' | ' + value);
+  $('return-routes').value = format(settings.returnRoutes, ([key, value]) => key.replace(' → ', ' | ') + ' | ' + value);
   $('coordinates').value = format(settings.coordinates, ([key, coords]) => [key, ...coords].join(' | '));
   $('rules').replaceChildren();
   settings.rules.forEach(addRule);
@@ -195,7 +326,7 @@ function lines(id, length, convert) {
   const output = [];
   $('' + id).value.split(/\r?\n/).forEach((line, i) => {
     if (!line.trim()) return;
-    const cells = line.split('|').map(clean);
+    const cells = splitLine(id, line);
     const result = cells.length === length && cells.every(Boolean) && convert(cells);
     if (!result) throw Error('Check ' + id + ' on line ' + (i + 1) + '.');
     output.push(result);
@@ -207,7 +338,9 @@ function setSettings(next) {
   save(next);
   const after = JSON.stringify([settings.google, settings.microsoft, settings.tenant, settings.outlookColours]);
   if (before !== after && session) disconnect('Calendar settings changed. Reconnect to continue.');
-  if (book && book.people.has(norm(settings.person))) $('person').value = norm(settings.person);
+  if (book && Array.from($('person').options).some(option => option.value && option.value === norm(settings.person))) {
+    $('person').value = norm(settings.person);
+  }
   settingsForm();
   refresh();
 }
@@ -221,11 +354,13 @@ $('settings-form').addEventListener('submit', event => {
     const venues = lines('venues', 2, ([name, code]) => postcode(code) && [norm(name), postcode(code)]);
     const routes = lines('routes', 3, ([a, b, mi]) => postcode(a) && postcode(b) && Number.isFinite(+mi) && +mi >= 0 &&
       [routeKey(postcode(a), postcode(b)), +mi]);
+    const returnRoutes = lines('return-routes', 3, ([a, b, mi]) => postcode(a) && postcode(b) && Number.isFinite(+mi) && +mi >= 0 &&
+      [returnRouteKey(postcode(a), postcode(b)), +mi]);
     const coordinates = lines('coordinates', 3, ([code, lat, lon]) => postcode(code) && Math.abs(+lat) <= 90 && Math.abs(+lon) <= 180 &&
       [postcode(code), [+lat, +lon]]);
     const rules = [...$('rules').children].map(row => Object.fromEntries([...row.querySelectorAll('input')].map(input => [input.dataset.field, clean(input.value)])));
     if (rules.some(rule => !rule.keyword)) throw Error('Enter a keyword for each colour rule.');
-    setSettings({ ...settings, origin, venues, routes, coordinates, rules, google: $('google-id').value,
+    setSettings({ ...settings, origin, venues, routes, returnRoutes, coordinates, rules, google: $('google-id').value,
       microsoft: $('microsoft-id').value, tenant: $('tenant').value, outlookColours: $('outlook-colours').checked });
     status('settings-status', 'Settings saved in this browser.');
   } catch (error) { status('settings-status', error.message, true); }
@@ -254,7 +389,8 @@ $('import').addEventListener('change', async event => {
       } else if (data?.plannerReviewSettings === 1 && data.settings) {
         const imported = sanitise(data.settings);
         Object.assign(next, { ...imported, venues: { ...next.venues, ...imported.venues },
-          routes: { ...next.routes, ...imported.routes }, coordinates: { ...next.coordinates, ...imported.coordinates } });
+          routes: { ...next.routes, ...imported.routes }, returnRoutes: { ...next.returnRoutes, ...imported.returnRoutes },
+          coordinates: { ...next.coordinates, ...imported.coordinates } });
       } else if (name === 'settings.json' && (typeof data?.person === 'string' || typeof data?.origin === 'string')) {
         if (data.person) next.person = data.person;
         if (data.origin && postcode(data.origin)) next.origin = data.origin;

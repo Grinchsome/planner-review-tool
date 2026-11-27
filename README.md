@@ -13,6 +13,7 @@ The [setup and migration guide](setup.html) covers desktop settings, Google Clou
 - `index.html`, `styles.css`, `app.mjs` provide the interface and workflow.
 - `workbook.mjs` reads the supported Excel worksheet layout locally.
 - `model.mjs` applies planner rules and computes calendar differences.
+- `mileage.mjs` looks up return driving mileage for two UK postcodes when requested.
 - `calendar.mjs` and `outlook-callback.*` handle provider sign-in and calendar operations.
 - `setup.html` contains deployment and user instructions.
 

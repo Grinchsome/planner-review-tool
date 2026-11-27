@@ -42,11 +42,14 @@ function sameJob(a, b) {
     (bVenue.startsWith(aVenue + ' ') || (bVenue.length >= 7 && aVenue.startsWith(bVenue + ' '))));
 }
 export const routeKey = (from, to) => from + ' → ' + to;
+export const returnRouteKey = (from, to) => [from, to].sort().join(' → ');
 const round = number => Math.round(number * 10) / 10;
 
 function miles(from, to, settings) {
   if (!from || !to) return null;
   if (from === to) return { miles: 0, kind: 'Road' };
+  const savedReturn = settings.returnRoutes[returnRouteKey(from, to)];
+  if (savedReturn !== undefined) return { miles: round(savedReturn), kind: 'Road' };
   const out = settings.routes[routeKey(from, to)], back = settings.routes[routeKey(to, from)];
   if (out !== undefined && back !== undefined) return { miles: round(out + back), kind: 'Road' };
   const a = settings.coordinates[from], b = settings.coordinates[to];
@@ -66,9 +69,9 @@ export function review(book, person, from, to, settings) {
     const title = jobs?.get(person);
     if (!title) continue;
     const found = postcodes(title), venue = venueFor(title);
-    const override = [norm(title), norm(withoutPostcode(title)), norm(venue)]
-      .map(key => Object.hasOwn(settings.venues, key) ? settings.venues[key] : '').find(Boolean);
-    const code = found.join(' / ') || override || '';
+    const savedVenue = [norm(title), norm(withoutPostcode(title)), norm(venue)].find(key => Object.hasOwn(settings.venues, key));
+    const venueKey = found.length || nonVenue.test(title) ? '' : (savedVenue || norm(venue));
+    const code = found.join(' / ') || (savedVenue ? settings.venues[savedVenue] : '');
     const missing = !code && !nonVenue.test(title);
     const colleagues = [...jobs].filter(([other, otherTitle]) => other !== person && sameJob(title, otherTitle))
       .map(([other]) => book.people.get(other)).sort((a, b) => a.localeCompare(b, 'en-GB'));
@@ -82,7 +85,7 @@ export function review(book, person, from, to, settings) {
       prior.colleagues = [...new Set([...prior.colleagues, ...colleagues])].sort((a, b) => a.localeCompare(b, 'en-GB'));
     } else {
       const location = missing || nonVenue.test(title) ? '' : [venue, code].filter(Boolean).join(' ');
-      output.push({ date, end: addDay(date), title, venue, code, location, missing, colleagues, travel, colour: rule?.colour || '', signature });
+      output.push({ date, end: addDay(date), title, venue, venueKey, code, location, missing, colleagues, travel, colour: rule?.colour || '', signature });
     }
   }
   for (const entry of output) {
@@ -104,16 +107,18 @@ export function sanitise(value = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Expected a settings object.');
   const map = (source, convert) => Object.fromEntries(Object.entries(source || {}).map(convert).filter(Boolean));
   const venues = map(value.venues, ([key, code]) => norm(key) && postcode(code) ? [norm(key), postcode(code)] : null);
-  const routes = map(value.routes, ([key, mi]) => {
-    const [a, b] = key.split(' → ').map(postcode);
-    return a && b && typeof mi === 'number' && Number.isFinite(mi) && mi >= 0 ? [routeKey(a, b), mi] : null;
+  const distances = (source, makeKey) => map(source, ([key, mi]) => {
+    const points = key.split(' → ').map(postcode);
+    return points.length === 2 && points.every(Boolean) && typeof mi === 'number' && Number.isFinite(mi) && mi >= 0
+      ? [makeKey(...points), mi] : null;
   });
   const coordinates = map(value.coordinates, ([key, point]) => postcode(key) && Array.isArray(point) && point.length === 2 &&
     point.every(n => typeof n === 'number' && Number.isFinite(n)) && Math.abs(point[0]) <= 90 && Math.abs(point[1]) <= 180
     ? [postcode(key), point] : null);
   const rules = Array.isArray(value.rules) ? value.rules.filter(r => r && norm(r.keyword) && colour(r.colour))
     .map(r => ({ name: clean(r.name), keyword: clean(r.keyword), colour: r.colour.toLowerCase() })) : structuredClone(defaults);
-  return { venues, routes, coordinates, rules, person: clean(value.person), origin: postcode(value.origin),
+  return { venues, routes: distances(value.routes, routeKey), returnRoutes: distances(value.returnRoutes, returnRouteKey),
+    coordinates, rules, person: clean(value.person), origin: postcode(value.origin),
     google: clean(value.google), microsoft: clean(value.microsoft), tenant: clean(value.tenant) || 'common',
     outlookColours: Boolean(value.outlookColours) };
 }

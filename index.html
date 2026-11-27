@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com https://login.microsoftonline.com https://graph.microsoft.com; frame-src https://accounts.google.com/gsi/; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com https://login.microsoftonline.com https://graph.microsoft.com https://api.postcodes.io https://routing.openstreetmap.de; frame-src https://accounts.google.com/gsi/; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Planner Review Tool</title>
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./app.mjs"></script>
@@ -29,9 +29,11 @@
     <section class="panel" aria-labelledby="schedule-title">
       <div class="section-head"><h2 id="schedule-title">Schedule</h2><span id="count"></span></div>
       <p role="status" id="review-status">Choose a planner to see the schedule.</p>
+      <p role="status" id="row-status" class="hint" tabindex="-1"></p>
       <div id="schedule-wrap" class="scroll" hidden>
         <table><thead><tr><th>Dates</th><th>Job</th><th>Working With</th><th>Postcode</th><th>Return miles/day</th></tr></thead><tbody id="schedule"></tbody></table>
       </div>
+      <p id="route-credit" class="hint" hidden>Driving estimates use <a href="https://routing.openstreetmap.de/about.html">FOSSGIS routing</a> and <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>. <a href="https://www.openstreetmap.org/fixthemap">Fix the map</a>.</p>
     </section>
 
     <section class="panel" aria-labelledby="calendar-title">
@@ -70,6 +72,7 @@
         <label>Starting postcode <input id="base-postcode" autocomplete="off" spellcheck="false"></label>
         <div class="inputs memory">
           <label>Venues <textarea id="venues" rows="5" spellcheck="false"></textarea><small>One line per venue. Use <code>venue or job title | postcode</code>.</small></label>
+          <label>Return road miles <textarea id="return-routes" rows="5" spellcheck="false"></textarea><small>Use <code>starting postcode | venue postcode | return miles</code>.</small></label>
           <label>Road distances <textarea id="routes" rows="5" spellcheck="false"></textarea><small>Use <code>from postcode | to postcode | one-way miles</code>. Enter both legs for return mileage.</small></label>
           <label>Postcode coordinates <textarea id="coordinates" rows="5" spellcheck="false"></textarea><small>Use <code>postcode | latitude | longitude</code> for local straight-line estimates.</small></label>
         </div>
