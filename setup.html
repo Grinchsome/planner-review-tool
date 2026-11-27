@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Planner Review Tool setup</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="masthead"><div class="wrap top"><h1>Planner Review Tool setup</h1><a href="./">Open planner</a></div></header>
+  <main class="wrap">
+    <section class="panel">
+      <h2>Deploy to GitHub Pages</h2>
+      <ol>
+        <li>Extract the ZIP and put its contents at the root of a repository, including the <code>.nojekyll</code> file. Keep your Excel planner, desktop settings, backups, credentials and tokens on your device.</li>
+        <li>In the repository, go to <strong>Settings → Pages</strong>. Choose <strong>Deploy from a branch</strong>, branch <strong>main</strong> and folder <strong>/ (root)</strong>, then save.</li>
+        <li>Open the published HTTPS address in a current version of Microsoft Edge or Chrome. Copy your exact Google origin and Microsoft redirect URI from <strong>Settings and desktop migration</strong>.</li>
+      </ol>
+      <p>A project page such as <code>https://example.github.io/planner-review/</code> has Google origin <code>https://example.github.io</code> and Microsoft redirect URI <code>https://example.github.io/planner-review/outlook-callback.html</code>. For company use, use a trusted GitHub account or a dedicated custom domain. Browser settings are isolated by origin and project path, while sites on the same origin share the browser’s underlying storage access.</p>
+      <p>See <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site">GitHub’s Pages publishing guide</a>.</p>
+    </section>
+    <section class="panel">
+      <h2>Connect Google Calendar</h2>
+      <ol>
+        <li>In <a href="https://console.cloud.google.com/">Google Cloud Console</a>, select or create a project. Enable <strong>Google Calendar API</strong> in the API Library.</li>
+        <li>In <strong>Google Auth Platform</strong>, complete Branding and select your Audience. For an external app in Testing, add the Google accounts that will use the tool as test users. Workspace administrators can restrict app access.</li>
+        <li>Under <strong>Data Access</strong>, add <code>https://www.googleapis.com/auth/calendar.calendarlist.readonly</code> and <code>https://www.googleapis.com/auth/calendar.events</code>.</li>
+        <li>Under <strong>Clients</strong>, create a <strong>Web application</strong> OAuth client and enter the origin shown by the tool under <strong>Authorized JavaScript origins</strong>. Use only the scheme and hostname, plus the port for local testing. Leave redirect URIs blank. Paste the client ID into the planner’s Settings and save.</li>
+        <li>Click <strong>Connect Google Calendar</strong>, grant both permissions, and choose a writable destination. Allow the sign-in popup if prompted.</li>
+      </ol>
+      <p>The app uses Google Identity Services’ browser token model. Google’s authorization-code model exchanges the code on a backend, so this static site uses the supported browser flow with a short-lived token held in memory. The app needs only the client ID. Reconnect when the session expires. See <a href="https://developers.google.com/identity/oauth2/web/guides/use-token-model">Google’s browser token guide</a>.</p>
+    </section>
+    <section class="panel">
+      <h2>Connect Outlook Calendar</h2>
+      <ol>
+        <li>In the <a href="https://entra.microsoft.com/">Microsoft Entra admin center</a>, open <strong>App registrations → New registration</strong>. Choose the supported account types. Set the tool’s tenant field to your Directory (tenant) ID for single-tenant work use, <code>organizations</code> for multitenant work/school accounts, <code>consumers</code> for personal accounts, or <code>common</code> when the registration supports both.</li>
+        <li>In <strong>Authentication</strong>, add platform <strong>Single-page application</strong> and paste the exact redirect URI shown in the app’s Settings. Leave the implicit-grant options off.</li>
+        <li>Under <strong>API permissions</strong>, add <strong>Microsoft Graph → Delegated permissions → Calendars.ReadWrite</strong>. To colour Outlook events, also add <strong>MailboxSettings.ReadWrite</strong> and enable <strong>Map colours to Outlook categories</strong> in the app. Your organisation may require administrator consent. Categories are created in the connected mailbox, so colour display can vary in shared calendars.</li>
+        <li>Copy the <strong>Application (client) ID</strong> to the app, set the tenant, save, click <strong>Connect Outlook Calendar</strong> and choose a writable destination exposed to your connected account. The picker uses the calendars Microsoft Graph returns for the signed-in account.</li>
+      </ol>
+      <p>Outlook sign-in uses an authorization code with PKCE. It requires no client secret. Sign in again after expiry. See <a href="https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow">Microsoft’s authorization-code guide</a>.</p>
+    </section>
+    <section class="panel">
+      <h2>Move from the desktop tool</h2>
+      <ol>
+        <li>Open <code>%USERPROFILE%\.planner_review_tool</code> in File Explorer. Make a local backup of <code>venues.json</code>, <code>colour_rules.json</code> and <code>settings.json</code>. The browser imports venue postcodes, colour rules, selected person and starting postcode from these files.</li>
+        <li>In the browser app, open <strong>Settings and desktop migration</strong> and select those three files in <strong>Settings files</strong>. Review the imported values. Save a browser settings backup for transfer to a different browser or Pages address. Keep <code>google_token.json</code> and any desktop <code>credentials.json</code> with the original installation.</li>
+        <li>Create a separate calendar for the browser version. Load your latest workbook, choose a person and a short date range, then preview and apply the first sync on the new calendar. Check the result in Google Calendar or Outlook. Pause desktop sync before using the browser as your regular workflow. If the calendars both display the same dates, hide the old calendar in your usual calendar view after checking the new one.</li>
+      </ol>
+      <p>Old desktop events stay in their original calendar. If you preview against that Google calendar, browser sync detects tagged desktop events for the selected person and protects entries on the dates they overlap. Use a separate calendar or move the old events yourself after backing up the calendar. The browser never adopts legacy events based on title, date or location.</p>
+    </section>
+    <section class="panel">
+      <h2>Review and sync a planner</h2>
+      <ul>
+        <li>Use an unencrypted <code>.xlsx</code> workbook with English month tabs, staff names in column B from row 7, and dates in row 5 above weekday names in row 6. Tabs such as Rates are skipped. Recalculate and save workbooks containing formulas in Excel before opening them. A faulty date heading can be corrected when both neighbouring dates and its weekday label agree. The app lists such corrections after loading. Sync is disabled where selected dates or staff rows are missing or ambiguous.</li>
+        <li><strong>Working With</strong> uses same-date job matches after normalising job text, postcodes and status words. A shared project reference needs matching venue information. Generic entries such as leave and admin are excluded. Consecutive identical bookings merge into one all-day event and show the union of colleagues across its days.</li>
+        <li>Postcodes in the workbook take precedence over saved venue postcodes. For a missing postcode, use <strong>Remember postcode</strong> and save the entry in Settings. If a booking contains multiple postcodes, check the travel legs separately.</li>
+        <li>Return road mileage is calculated when both directional road distances are saved. When both postcodes have saved coordinates, the tool can show a labelled straight-line estimate. A same-postcode trip shows zero miles. Other mileage stays blank. Distances are shown per day and totalled for merged bookings in the calendar description. The app sends no postcode queries to routing services.</li>
+        <li>The first keyword rule that matches determines the review colour. Google maps it to the nearest Calendar event colour. Outlook can map it to a prefixed mailbox category using the closest available preset. Calendar colours may look different from the review swatch.</li>
+        <li>Choose a destination and select <strong>Preview calendar changes</strong>. Apply additions and updates after review. For a preview with removals, select <strong>Apply the listed removals</strong> before applying. Only events bearing the app’s ownership marker for the selected person are eligible for changes. The preview protects overlapping legacy bookings, meetings, recurring events and bookings crossing the selected date boundary.</li>
+        <li>If the connection expires or a sync stops after some writes, reconnect if needed and run a new preview. The preview uses the calendar’s current state, so completed changes are picked up on the next run.</li>
+      </ul>
+      <p>The Excel file stays on the device and needs to be opened again after a reload. Settings are saved in the current browser. When you apply sync, selected event fields, including job and colleague names and any location or mileage, go directly to the chosen calendar provider. Keep that information in a calendar approved for work use.</p>
+    </section>
+  </main>
+</body>
+</html>
